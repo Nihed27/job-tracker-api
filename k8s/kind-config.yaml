@@ -1,0 +1,8 @@
+# Not a manifest: used by "kind create cluster --config"
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080 # NodePort of the API
+        hostPort: 18080 # http://localhost:18080 on the laptop

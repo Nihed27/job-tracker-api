@@ -1,0 +1,21 @@
+groups:
+  - name: job-tracker-api
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          100 * sum(rate(http_requests_total{status=~"5.."}[1m]))
+            / sum(rate(http_requests_total[1m])) > 5
+        for: 1m # short for the demo; use about 10m in production
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of requests fail"
+          description: "Current error rate: {{ $value | printf \"%.1f\" }}%"
+
+      - alert: ApiDown
+        expr: up{job="job-tracker-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot reach the API"

@@ -42,16 +42,16 @@ class Application(ApplicationIn):
     created_at: datetime
 
 
-def load(app_id: int) -> Application:
+def load(app_id: int, store=None) -> Application:
     """Return one application, or raise a 404."""
-    raw = db.hget(KEY, str(app_id))
+    raw = (store or db).hget(KEY, str(app_id))
     if raw is None:
         raise HTTPException(404, "Application not found")
     return Application.model_validate_json(raw)
 
 
-def save(item: Application) -> Application:
-    db.hset(KEY, str(item.id), item.model_dump_json())
+def save(item: Application, store=None) -> Application:
+    (store or db).hset(KEY, str(item.id), item.model_dump_json())
     return item
 
 
@@ -119,7 +119,13 @@ def get_one(app_id: int) -> Application:
 
 @app.patch("/applications/{app_id}")
 def update_status(app_id: int, data: StatusUpdate) -> Application:
-    return save(load(app_id).model_copy(update={"status": data.status}))
+    def change(pipe) -> Application:
+        item = load(app_id, pipe).model_copy(update={"status": data.status})
+        pipe.multi()
+        return save(item, pipe)
+
+    # WATCH/MULTI: starts again if the data changed between the read and the write
+    return db.transaction(change, KEY, value_from_callable=True)
 
 
 @app.delete("/applications/{app_id}", status_code=204)

@@ -85,3 +85,17 @@ def test_log_is_json_with_trace_id(client, capsys, monkeypatch):
     entry = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert (entry["path"], entry["status"]) == ("/stats", 200)
     assert entry["trace_id"] == response.headers["X-Trace-Id"] != "0" * 32
+
+
+def test_update_does_not_restore_a_deleted_application(client, monkeypatch):
+    app_id = add(client).json()["id"]
+    real_load = main.load
+
+    def load_then_delete(*args):
+        item = real_load(*args)
+        main.db.hdel(main.KEY, str(app_id))  # another request deletes it at this moment
+        return item
+
+    monkeypatch.setattr(main, "load", load_then_delete)
+    assert client.patch(f"/applications/{app_id}", json={"status": "sent"}).status_code == 404
+    assert client.get("/applications").json() == []

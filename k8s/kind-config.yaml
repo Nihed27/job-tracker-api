@@ -5,4 +5,4 @@ nodes:
   - role: control-plane
     extraPortMappings:
       - containerPort: 30080 # NodePort of the API
-        hostPort: 8080 # http://localhost:8080 on the laptop
+        hostPort: 18080 # http://localhost:18080 on the laptop

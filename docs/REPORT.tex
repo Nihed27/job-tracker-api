@@ -64,6 +64,8 @@
   {Ecole Nationale d'Ingénieurs de Carthage\par}
   \vspace{0.2cm}
   {Matière : DevOps\par}
+  \vspace{0.2cm}
+  {\small Dépôt GitHub : \url{https://github.com/Nihed27/job-tracker-api}\par}
   \vspace{0.6cm}
   {\large Année universitaire 2026--2027\par}
 \end{titlepage}
@@ -252,7 +254,7 @@ Le tableau de bord est créé à partir de fichiers : il est donc versionné dan
 Chaque requête donne une ligne JSON avec l'heure, le niveau, la méthode, l'URL réelle, le code de statut, la durée et le \texttt{trace\_id}. Comme les logs sont en JSON, un outil peut les filtrer, par exemple toutes les lignes \texttt{ERROR} ou toutes les requêtes de plus de 1\,s. La ligne de \texttt{GET /stats} à 16:07:08.584 a l'identifiant \texttt{b2176a99\ldots} : c'est la trace de la figure suivante.}
 
 \shot{05-jaeger-trace.png}{Trace Jaeger de la même requête \texttt{GET /stats}}{jaeger}{%
-La trace a le même identifiant que la ligne de log : on peut donc passer d'un log à sa trace. La requête complète dure 2,6\,ms. La plus grande partie de ce temps est le span \texttt{HVALS} (449\,\textmu s), la commande Redis qui lit toutes les candidatures. Les petits spans \texttt{http send} correspondent à l'envoi de la réponse au client. OpenTelemetry crée ces spans automatiquement, pour FastAPI et pour Redis.}
+La trace a le même identifiant que la ligne de log : on peut donc passer d'un log à sa trace. La requête complète dure 2,6\,ms. L'appel à Redis (\texttt{HVALS}), la commande qui lit toutes les candidatures, prend 449\,\textmu s, soit environ 17\,\% du temps. Les petits spans \texttt{http send} correspondent à l'envoi de la réponse au client. OpenTelemetry crée ces spans automatiquement, pour FastAPI et pour Redis.}
 
 % ------------------------------------------------------------------
 \subsection{Observabilité quand Redis est en panne}
@@ -284,7 +286,7 @@ Bandit lit le code Python sans l'exécuter et cherche des risques connus, comme 
 Dans le pipeline, le second passage de Bandit fait échouer le job au moindre problème, et il affiche ici « No issues identified ». Gitleaks lit tout l'historique Git, et pas seulement la dernière version des fichiers, car un secret supprimé du code reste visible dans les anciens commits. Il a analysé 19 commits et n'a trouvé aucune fuite.}
 
 \shot{12a-zap-before.png}{Rapport ZAP avant la correction}{zapbefore}{%
-ZAP attaque l'API déployée sur kind, sur les 22 points d'entrée du fichier OpenAPI. Il n'y a aucune alerte haute ni moyenne, et une alerte basse : l'en-tête \texttt{Cross-Origin-Resource-Policy} manquait sur 5 URL. Dans le pipeline, cela a donné 119 PASS, 1 WARN et 0 FAIL.}
+ZAP attaque l'API déployée sur kind, à partir du fichier OpenAPI. ZAP a compté 22 points d'entrée pendant le scan. Il n'y a aucune alerte haute ni moyenne, et une alerte basse sur 5 URL : il manquait l'en-tête \texttt{Cross-\allowbreak Origin-\allowbreak Resource-\allowbreak Policy}. Dans le pipeline, cela a donné 119 PASS, 1 WARN et 0 FAIL.}
 
 \shot{12b-zap-after.png}{Rapport ZAP après la correction}{zapafter}{%
 Après l'ajout de \texttt{Cross-Origin-Resource-Policy: same-origin} dans le middleware, l'alerte basse a disparu : 120 PASS, 0 WARN et 0 FAIL. L'en-tête est ajouté à chaque réponse, y compris les erreurs, et un test le vérifie sur quatre chemins.}

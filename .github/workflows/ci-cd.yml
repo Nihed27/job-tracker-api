@@ -63,7 +63,7 @@ jobs:
           retention-days: 1
 
   deploy:
-    name: Deploy to kind
+    name: Deploy to kind and DAST (ZAP)
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -86,11 +86,22 @@ jobs:
           curl -fsS -X POST http://localhost:18080/applications \
             -H "Content-Type: application/json" -d '{"company":"Demo","position":"PFE"}'
           curl -fsS http://localhost:18080/stats
+      - name: DAST with OWASP ZAP
+        run: |
+          mkdir -p reports && chmod 777 reports
+          docker run --rm --network host -v "$PWD/reports:/zap/wrk" \
+            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            -t http://localhost:18080/openapi.json -f openapi -r zap.html -I
       - name: Debug information
         if: failure()
         run: |
           kubectl -n job-tracker get all
           kubectl -n job-tracker logs deployment/api --tail=50
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: dast-report
+          path: reports/
 
   publish:
     name: Publish image

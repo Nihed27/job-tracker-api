@@ -90,7 +90,7 @@ jobs:
         run: |
           mkdir -p reports && chmod 777 reports
           docker run --rm --network host -v "$PWD/reports:/zap/wrk" \
-            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            ghcr.io/zaproxy/zaproxy:2.17.1 zap-api-scan.py \
             -t http://localhost:18080/openapi.json -f openapi -r zap.html -I
       - name: Debug information
         if: failure()

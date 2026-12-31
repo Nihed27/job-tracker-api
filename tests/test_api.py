@@ -99,3 +99,10 @@ def test_update_does_not_restore_a_deleted_application(client, monkeypatch):
     monkeypatch.setattr(main, "load", load_then_delete)
     assert client.patch(f"/applications/{app_id}", json={"status": "sent"}).status_code == 404
     assert client.get("/applications").json() == []
+
+
+@pytest.mark.parametrize("path", ["/applications", "/health", "/openapi.json", "/unknown"])
+def test_security_headers_are_always_present(client, path):
+    headers = client.get(path).headers
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cross-Origin-Resource-Policy"] == "same-origin"

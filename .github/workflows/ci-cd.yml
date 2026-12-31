@@ -24,9 +24,33 @@ jobs:
       - run: ruff format --check .
       - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=90
 
+  sast:
+    name: SAST (Bandit, Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # Gitleaks reads the whole history
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install bandit==1.9.4
+      - run: mkdir -p reports
+      - name: Bandit report
+        run: bandit -r app -f html -o reports/bandit.html --exit-zero
+      - name: Bandit (fails on any finding)
+        run: bandit -r app
+      - name: Gitleaks (fails on any secret)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: sast-report
+          path: reports/
+
   build:
     name: Build image
-    needs: test
+    needs: [test, sast]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -39,7 +63,7 @@ jobs:
           retention-days: 1
 
   deploy:
-    name: Deploy to kind
+    name: Deploy to kind and DAST (ZAP)
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -62,11 +86,22 @@ jobs:
           curl -fsS -X POST http://localhost:18080/applications \
             -H "Content-Type: application/json" -d '{"company":"Demo","position":"PFE"}'
           curl -fsS http://localhost:18080/stats
+      - name: DAST with OWASP ZAP
+        run: |
+          mkdir -p reports && chmod 777 reports
+          docker run --rm --network host -v "$PWD/reports:/zap/wrk" \
+            ghcr.io/zaproxy/zaproxy:2.17.1 zap-api-scan.py \
+            -t http://localhost:18080/openapi.json -f openapi -r zap.html -I
       - name: Debug information
         if: failure()
         run: |
           kubectl -n job-tracker get all
           kubectl -n job-tracker logs deployment/api --tail=50
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: dast-report
+          path: reports/
 
   publish:
     name: Publish image

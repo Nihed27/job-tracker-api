@@ -75,6 +75,7 @@ async def observe(request: Request, call_next):
         log.log(40 if response.status_code >= 500 else 20, "request", extra={"fields": fields})
     response.headers["X-Trace-Id"] = current_trace_id()
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     return response
 
 

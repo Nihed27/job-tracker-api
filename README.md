@@ -78,6 +78,14 @@ curl -X PATCH http://localhost:8000/applications/1 \
 curl http://localhost:8000/stats
 ```
 
+On Windows PowerShell, `curl` is another command. Use the Swagger page (`/docs`) or:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8000/applications -ContentType "application/json" -Body '{"company": "Example Corp", "position": "DevOps intern", "status": "sent"}'
+Invoke-RestMethod -Method Patch http://localhost:8000/applications/1 -ContentType "application/json" -Body '{"status": "interview"}'
+Invoke-RestMethod http://localhost:8000/stats
+```
+
 ## Docker image
 
 ```bash

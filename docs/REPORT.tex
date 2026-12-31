@@ -1,0 +1,301 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\frenchsetup{StandardLists=true}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\graphicspath{{evidence/}}
+\addto\captionsfrench{\renewcommand{\contentsname}{Sommaire}}
+
+% Renvoi vers une capture de l'annexe
+\newcommand{\ev}[1]{(fig.~\ref{fig:#1})}
+
+\begin{document}
+
+% ---------------------------------------------------------------- page de garde
+% Logo si le fichier existe, sinon un espace vide de même taille
+\newcommand{\logo}[2]{\IfFileExists{logos/#1}{\includegraphics[width=#2]{logos/#1}}{\rule{0pt}{2cm}\hspace{#2}}}
+
+\begin{titlepage}
+  \centering
+  \begin{tabular}{@{}m{0.3\linewidth}@{}m{0.4\linewidth}@{}m{0.3\linewidth}@{}}
+    \centering\logo{logo-enicarthage.png}{0.95\linewidth} &
+    \centering\small République Tunisienne\\[4pt]
+      Ministère de l'Enseignement Supérieur\\[4pt]
+      et de la Recherche Scientifique &
+    \centering\logo{logo-ucar.png}{0.75\linewidth}
+  \end{tabular}
+
+  \vspace{3cm}
+  {\LARGE\bfseries RAPPORT DE PROJET DEVOPS\par}
+  \vspace{1.2cm}
+  \rule{\linewidth}{0.4pt}\par
+  \vspace{0.4cm}
+  {\Large\bfseries Job Tracker API : chaîne DevOps complète,\\[4pt]
+    des tests à l'observabilité et à la sécurité\par}
+  \vspace{0.4cm}
+  \rule{\linewidth}{0.4pt}\par
+
+  \vspace{2.5cm}
+  {\large Réalisé par :\par}
+  \vspace{0.3cm}
+  {\Large Emna \textsc{Brahmi}\par}
+  \vspace{0.2cm}
+  {\Large Nihed \textsc{Missar}\par}
+
+  \vfill
+  {Ecole Nationale d'Ingénieurs de Carthage\par}
+  \vspace{0.2cm}
+  {Matière : DevOps\par}
+  \vspace{0.6cm}
+  {\large Année universitaire 2026--2027\par}
+\end{titlepage}
+
+% ---------------------------------------------------------------- sommaire
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% ---------------------------------------------------------------- rapport
+\section{Architecture}
+
+Job Tracker est une API REST écrite avec FastAPI. Elle enregistre des candidatures de stage et leur statut. Les données sont dans Redis et non dans le processus de l'API : l'API est donc sans état (\emph{stateless}) et peut tourner avec plusieurs réplicas \ev{archi}.
+
+Le code a deux modules : \texttt{main.py} pour les routes et \texttt{telemetry.py} pour les logs, les métriques et les traces. FastAPI génère la documentation OpenAPI des routes \ev{apidocs}.
+
+\section{Outils}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+  \toprule
+  Besoin & Outil & Raison \\
+  \midrule
+  API & FastAPI & Code court, validation des entrées, fichier OpenAPI utilisé par le scan DAST \\
+  CI/CD & GitHub Actions & Intégré aux pull requests \\
+  Conteneurs & Docker, Compose & Le même environnement partout \\
+  Orchestration & Kubernetes avec kind & Un vrai cluster sur un PC et dans le pipeline \\
+  Registre d'images & GitHub Container Registry & Aucun secret supplémentaire à gérer \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\section{CI/CD}
+
+Chaque pull request lance le lint, les tests et le SAST, puis construit l'image, la déploie sur un cluster kind temporaire, et lance un test de fumée (\emph{smoke test}) et un scan DAST. Après une fusion dans \texttt{main}, la même image est publiée avec deux tags : \texttt{latest} et le SHA du commit. L'image est publique sur GitHub Container Registry et se télécharge sans compte : \texttt{docker pull} \url{ghcr.io/nihed27/job-tracker-api:latest}. Sa page affiche le tag \texttt{latest} sur le dernier commit de \texttt{main} et un tag par commit \ev{image}. Le dernier pipeline sur \texttt{main} est vert, avec ses cinq jobs et les artefacts \texttt{sast-report} et \texttt{dast-report} \ev{pipeline}. Le travail a été découpé en 8 pull requests fusionnées, chacune approuvée par l'autre auteur \ev{prs}.
+
+\section{Observabilité}
+
+\begin{itemize}
+  \item Métriques : nombre et durée des requêtes, collectés par Prometheus et affichés dans Grafana \ev{metrics}, \ev{grafana}.
+  \item Logs : en JSON, une ligne par requête, avec un \texttt{trace\_id} \ev{logs}.
+  \item Traces : OpenTelemetry, affichées dans Jaeger \ev{jaeger}.
+\end{itemize}
+
+Avec un trafic normal, le taux d'erreur était de 0\,\% et le temps de réponse d'environ 2,5\,ms (p50) et 5\,ms (p95, p99). Le \texttt{trace\_id} relie une ligne de log à sa trace : la ligne de log de \texttt{GET /stats} avec l'identifiant \texttt{b2176a99\ldots} et la trace Jaeger de même identifiant montrent la même requête, avec son span Redis \texttt{HVALS}.
+
+Nous l'avons testé en arrêtant Redis (\texttt{docker compose stop redis}) pendant que le trafic continuait :
+\begin{itemize}
+  \item \textbf{API :} \texttt{/stats} et \texttt{/ready} ont renvoyé 503, alors que \texttt{/health} est resté à 200. Le conteneur n'est pas redémarré pour rien, il est seulement marqué comme « pas prêt ».
+  \item \textbf{Logs :} des lignes \texttt{ERROR} \texttt{redis error} (« Error -5 connecting to redis:6379 »), puis la ligne de la requête avec \texttt{status: 503} et une durée d'environ 4\,000\,ms \ev{logsdown}.
+  \item \textbf{Grafana :} le taux d'erreurs 5xx est passé de 0\,\% à 100\,\%. Le trafic a chuté, et p95 et p99 sont montés à environ 5\,s \ev{grafanadown}.
+  \item \textbf{Alerte :} \texttt{HighErrorRate} est passée à \texttt{pending} après environ 35 secondes, puis à \texttt{firing} une minute plus tard (\texttt{for: 1m}), avec « Current error rate: 100.0\% » \ev{alert}.
+  \item \textbf{Jaeger :} la trace de \texttt{GET /stats} montre un 503, une durée de 4,0\,s et le span \texttt{HVALS} marqué en erreur \ev{jaegerdown}.
+\end{itemize}
+
+Après \texttt{docker compose start redis}, \texttt{/ready} a de nouveau répondu et les données étaient toujours là, grâce au volume de Redis.
+
+\section{Sécurité}
+
+\begin{itemize}
+  \item Bandit (SAST) analyse le code Python : aucun problème trouvé dans 147 lignes de code \ev{bandit}.
+  \item Gitleaks cherche des secrets dans l'historique Git : 19 commits analysés, aucune fuite trouvée \ev{sastlog}.
+  \item OWASP ZAP (DAST) attaque l'API déployée : le premier scan a donné \textbf{119 PASS, 1 WARN, 0 FAIL} \ev{zapbefore}. L'avertissement était « Cross-Origin-Resource-Policy Header Missing or Invalid » sur 5 URL. Sans cet en-tête, un autre site peut charger les réponses de l'API dans ses propres pages. Le risque était faible pour une API JSON sans cookies, mais la correction était simple. Nous avons décidé d'ajouter \texttt{Cross-Origin-Resource-Policy: same-origin} dans le middleware, avec un test sur quatre chemins, dont une page 404. Le scan suivant a donné \textbf{120 PASS, 0 WARN, 0 FAIL} \ev{zapafter}.
+  \item La version de ZAP est fixée (2.17.1) au lieu de \texttt{stable}, pour que les résultats soient reproductibles.
+  \item Le conteneur tourne sans root. Sur Kubernetes, il a aussi un système de fichiers en lecture seule et aucune \emph{capability} Linux.
+\end{itemize}
+
+\section{Kubernetes}
+
+L'API a 2 réplicas et utilise un \emph{rolling update} avec \texttt{maxUnavailable: 0} : les anciens pods restent tant que les nouveaux ne sont pas prêts. \texttt{/health} sert de \emph{liveness probe}. \texttt{/ready} vérifie aussi Redis : si Redis est en panne, le pod ne reçoit plus de trafic mais n'est pas redémarré pour rien. Redis garde ses données sur un volume persistant et a sa propre \emph{liveness probe}.
+
+Sur kind, \texttt{kubectl -n job-tracker get all} montre 2 pods API, 1 pod Redis et les services \ev{kubectl}. Nous avons supprimé les deux pods API : Kubernetes a aussitôt créé deux nouveaux pods (\texttt{0/1} tant que la \emph{readiness probe} les attendait), et les deux étaient \texttt{1/1} après 22 secondes. Les données étaient toujours là, car elles sont dans Redis \ev{healing}.
+
+\section{Leçons apprises}
+
+\begin{itemize}
+  \item \textbf{La revue de code trouve de vrais bugs.} Dans la première pull request de l'API, la revue a trouvé un problème de concurrence. \texttt{PATCH} lisait la candidature puis la réécrivait : un \texttt{DELETE} entre ces deux étapes faisait réapparaître la candidature supprimée. Il a été corrigé avec une transaction Redis (\texttt{WATCH}/\texttt{MULTI}), qui recommence si les données ont changé, et un test qui reproduit le cas.
+  \item \textbf{Tester sur une autre machine.} La configuration kind utilisait le port 8080. Sur l'un de nos PC, ce port était déjà pris par un autre programme (un service Oracle), donc \texttt{kind create cluster} échouait. Nous avons changé le port en 18080 dans la configuration kind, le pipeline et le README. Une configuration qui marche sur un ordinateur n'est pas toujours portable.
+  \item \textbf{Un pipeline vert ne suffit pas.} Avec \texttt{-I}, les avertissements de ZAP ne font pas échouer le pipeline : il fallait lire le rapport. L'en-tête manquant a été ajouté dans une petite pull request, et le scan suivant a confirmé le résultat : 119 PASS / 1 WARN, puis 120 PASS / 0 WARN.
+  \item \textbf{Ce que nous améliorerions :} quand Redis est en panne, chaque requête attend environ 4 secondes avant d'échouer. Nous avons mesuré que ce temps vient de la recherche DNS du nom \texttt{redis}, qui prend à elle seule 4,0\,s avant d'échouer une fois le conteneur arrêté : le timeout Redis de 2\,s ne s'applique donc pas, et le réduire ne servirait à rien. L'API devrait plutôt cesser d'appeler Redis quelques secondes après une erreur. Nous ajouterions aussi Alertmanager pour envoyer les alertes, une authentification, et des GitHub Actions fixées par leur SHA.
+\end{itemize}
+
+% ---------------------------------------------------------------- annexe
+\clearpage
+\appendix
+\section{Annexe : preuves}
+
+Cette annexe donne la preuve de chaque partie du rapport. Toutes les captures viennent du projet en fonctionnement : Docker Compose sur un PC, un cluster kind déployé depuis \texttt{main}, et les vrais pipelines sur GitHub Actions. Les heures des captures sont en UTC. Les rapports complets des scans sont dans \texttt{docs/evidence/scans/}.
+
+% Capture, légende, étiquette, puis l'explication en dessous
+\newcommand{\shot}[4]{%
+  \begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth,height=0.33\textheight,keepaspectratio]{#1}
+    \caption{#2}
+    \label{fig:#3}
+  \end{figure}
+  \vspace{-6pt}#4\par\medskip}
+
+\tikzset{
+  box/.style={draw, rounded corners, fill=blue!6, minimum height=0.8cm, minimum width=2.2cm, align=center, font=\small},
+  db/.style={box, fill=orange!12},
+  obs/.style={box, fill=green!8},
+  arrow/.style={-{Stealth[length=2mm]}, thick},
+  lbl/.style={font=\scriptsize, midway, fill=white, inner sep=1pt}
+}
+
+% ------------------------------------------------------------------
+\subsection{Architecture et API}
+
+L'API et Redis tournent sur Kubernetes. Le service envoie chaque requête à l'un des deux réplicas de l'API. Comme les données sont dans Redis, les deux réplicas voient les mêmes candidatures. Les outils d'observabilité tournent avec Docker Compose : Prometheus lit les métriques, Grafana les affiche, et l'API envoie ses traces à Jaeger.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=0.6cm and 1.1cm]
+    \node[box] (user) {Utilisateur};
+    \node[box, right=of user] (svc) {Service\\\scriptsize NodePort 30080\\\scriptsize localhost:18080};
+    \node[box, above right=0.1cm and 1.1cm of svc] (a1) {Réplica API 1};
+    \node[box, below right=0.1cm and 1.1cm of svc] (a2) {Réplica API 2};
+    \node[db, right=3.6cm of svc] (redis) {Redis\\\scriptsize volume persistant};
+    \node[obs, below left=1.4cm and 0.2cm of a2] (prom) {Prometheus};
+    \node[obs, left=of prom] (graf) {Grafana};
+    \node[obs, below right=1.4cm and 0.6cm of a2] (jaeger) {Jaeger};
+    \draw[arrow] (user) -- (svc);
+    \draw[arrow] (svc) -- (a1);
+    \draw[arrow] (svc) -- (a2);
+    \draw[arrow] (a1) -- (redis);
+    \draw[arrow] (a2) -- (redis);
+    \draw[arrow] (prom) -- node[lbl, left=3pt, fill=none] {lit /metrics} (a2);
+    \draw[arrow] (graf) -- (prom);
+    \draw[arrow] (a2) -- node[lbl, right=3pt, fill=none] {traces OTLP} (jaeger);
+    \node[draw, dashed, gray, inner sep=6pt, fit=(graf) (prom) (jaeger),
+          label={[gray, font=\scriptsize]below:Docker Compose (observabilité)}] {};
+  \end{tikzpicture}
+  \caption{Architecture du projet}
+  \label{fig:archi}
+\end{figure}
+
+\shot{01-api-docs.png}{Documentation OpenAPI générée par FastAPI (\texttt{/docs})}{apidocs}{%
+FastAPI construit cette page à partir du code : il y a 8 routes, pour créer, lister, lire, modifier et supprimer des candidatures, plus \texttt{/stats}, \texttt{/health} et \texttt{/ready}. Pydantic vérifie les entrées : un statut inconnu ou un nom d'entreprise vide est refusé avec une erreur 422. Le même fichier OpenAPI (\texttt{/openapi.json}) indique à ZAP les routes à tester (section~\ref{sec:security}).}
+
+% ------------------------------------------------------------------
+\subsection{CI/CD et workflow GitHub}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=0.5cm and 0.9cm]
+    \node[box] (test) {Lint et tests\\\scriptsize ruff, pytest (90\,\%)};
+    \node[box, below=of test] (sast) {SAST\\\scriptsize Bandit, Gitleaks};
+    \node[box, right=of test, yshift=-0.65cm] (build) {Build de l'image\\\scriptsize une seule fois};
+    \node[box, right=of build] (deploy) {Déploiement kind\\\scriptsize smoke test, ZAP};
+    \node[box, right=1.8cm of deploy] (pub) {Publication\\\scriptsize GHCR};
+    \draw[arrow] (test) -- (build);
+    \draw[arrow] (sast) -- (build);
+    \draw[arrow] (build) -- (deploy);
+    \draw[arrow] (deploy) -- node[font=\scriptsize, above] {main seulement} (pub);
+  \end{tikzpicture}
+  \caption{Jobs du pipeline CI/CD}
+  \label{fig:cicd}
+\end{figure}
+
+Les tests et le scan SAST tournent en même temps. L'image n'est construite que si les deux réussissent. Elle est construite une seule fois puis gardée comme artefact : l'image testée sur kind est exactement celle qui est publiée sur GitHub Container Registry.
+
+\shot{09-pipeline-green.png}{Pipeline CI/CD sur \texttt{main} : tous les jobs sont verts}{pipeline}{%
+C'est le pipeline lancé après la dernière fusion dans \texttt{main}. Les cinq jobs ont réussi : lint et tests en 17\,s, SAST en 21\,s, build en 21\,s, déploiement sur kind avec le scan DAST en 1\,min\,42\,s, et publication en 12\,s. Le pipeline garde trois artefacts : l'image, \texttt{sast-report} et \texttt{dast-report}. Sur une pull request, le job de publication est ignoré.}
+
+\shot{13-docker-image-public.png}{Image Docker publique sur GitHub Container Registry}{image}{%
+Le package est public : tout le monde peut faire \texttt{docker pull} sans compte. Le tag \texttt{latest} pointe sur le dernier commit de \texttt{main} (\texttt{77bb2c8\ldots}), et chaque version plus ancienne garde le SHA de son commit comme tag. Grâce à ces tags, on sait quel code tourne, et on peut revenir à une version précédente.}
+
+\shot{10-pull-requests-reviews.png}{Pull requests fusionnées et leurs revues}{prs}{%
+Chaque tâche a sa propre issue, sa branche et sa pull request, et chaque pull request ferme son issue avec \texttt{Closes \#n}. Chaque pull request a été approuvée par l'autre auteur avant la fusion. Les revues ont trouvé de vrais problèmes : le bug PATCH/DELETE (trouvé dans la \#2, corrigé dans la \#3), le port 8080 déjà pris (\#7), la \emph{liveness probe} manquante sur Redis (\#7) et la version de ZAP qui pouvait changer (\#13). Chaque problème a été corrigé dans un nouveau commit avant la fusion.}
+
+% ------------------------------------------------------------------
+\subsection{Observabilité avec un trafic normal}
+
+Pour ces captures, un script appelait l'API environ cinq fois par seconde : listes, \texttt{/stats}, une candidature existante, et une candidature inexistante (identifiant 999) pour produire quelques réponses 404.
+
+\shot{02-metrics.png}{Métriques sur \texttt{/metrics}}{metrics}{%
+\texttt{http\_requests\_total} est un compteur (\emph{Counter}) : il ne fait qu'augmenter, et Prometheus en calcule le nombre par seconde. Ses étiquettes sont la méthode, la route et le code de statut. L'étiquette est le modèle de route \texttt{/applications/\{app\_id\}} et non l'URL réelle : les requêtes sur \texttt{/applications/1} et \texttt{/applications/999} partagent la même série, avec un statut différent (200 ou 404). Avec l'URL réelle, chaque identifiant créerait une nouvelle série dans Prometheus. \texttt{http\_request\_duration\_seconds} est un histogramme : ses intervalles (\emph{buckets}) permettent de calculer les percentiles.}
+
+\shot{03-grafana-dashboard.png}{Tableau de bord Grafana avec un trafic normal}{grafana}{%
+Le tableau de bord est créé à partir de fichiers : il est donc versionné dans Git. Il a quatre panneaux : requêtes par seconde par route, temps de réponse (p50, p95, p99), taux d'erreurs 5xx, et réponses par code de statut. Avec un trafic normal, le taux d'erreur est de 0\,\%. Le temps de réponse est d'environ 2,5\,ms pour p50 et 5\,ms pour p95 et p99 : 95\,\% des requêtes prennent moins de 5\,ms. Les réponses 404 sont les requêtes sur l'identifiant 999 : ce sont des erreurs du client, elles ne comptent donc pas dans le taux de 5xx.}
+
+\shot{04-logs-json.png}{Logs JSON de l'API}{logs}{%
+Chaque requête donne une ligne JSON avec l'heure, le niveau, la méthode, l'URL réelle, le code de statut, la durée et le \texttt{trace\_id}. Comme les logs sont en JSON, un outil peut les filtrer, par exemple toutes les lignes \texttt{ERROR} ou toutes les requêtes de plus de 1\,s. La ligne de \texttt{GET /stats} à 16:07:08.584 a l'identifiant \texttt{b2176a99\ldots} : c'est la trace de la figure suivante.}
+
+\shot{05-jaeger-trace.png}{Trace Jaeger de la même requête \texttt{GET /stats}}{jaeger}{%
+La trace a le même identifiant que la ligne de log : on peut donc passer d'un log à sa trace. La requête complète dure 2,6\,ms. La plus grande partie de ce temps est le span \texttt{HVALS} (449\,\textmu s), la commande Redis qui lit toutes les candidatures. Les petits spans \texttt{http send} correspondent à l'envoi de la réponse au client. OpenTelemetry crée ces spans automatiquement, pour FastAPI et pour Redis.}
+
+% ------------------------------------------------------------------
+\subsection{Observabilité quand Redis est en panne}
+
+À 16:10:14 UTC, nous avons lancé \texttt{docker compose stop redis} pendant que le script appelait toujours l'API.
+
+\shot{06c-logs-redis-down.png}{Logs quand Redis est en panne}{logsdown}{%
+Chaque requête en échec donne maintenant deux lignes \texttt{ERROR} avec le même \texttt{trace\_id}. La première donne la cause (« Error -5 connecting to redis:6379. No address associated with hostname »). La seconde est la requête, avec le statut 503 et une durée d'environ 4\,005\,ms. L'API ne plante pas : l'erreur Redis est transformée en une réponse 503 claire, « Storage unavailable ».}
+
+\shot{06b-grafana-redis-down.png}{Grafana quand Redis est en panne}{grafanadown}{%
+À 16:10, le taux d'erreurs 5xx passe de 0\,\% à 100\,\%. Les réponses 200 s'arrêtent et les réponses 503 apparaissent. Le temps de réponse monte à environ 4 à 5\,s, et le nombre de requêtes par seconde baisse, car le script attend chaque réponse lente avant d'envoyer la suivante.}
+
+\shot{06a-prometheus-alert-firing.png}{L'alerte \texttt{HighErrorRate} est déclenchée}{alert}{%
+La règle dit : plus de 5\,\% de réponses 5xx pendant 1 minute. Elle est passée à \texttt{pending} à 16:10:49, 35 secondes après l'arrêt de Redis, puis à \texttt{firing} vers 16:12. L'autre alerte, \texttt{ApiDown}, reste inactive, car l'API répond toujours : seul Redis est en panne. Les deux règles détectent deux problèmes différents.}
+
+\shot{06d-jaeger-redis-down.png}{Trace Jaeger d'une requête en échec}{jaegerdown}{%
+La trace montre le statut 503, une durée totale de 4,0\,s, et le span \texttt{HVALS} marqué en erreur. Presque tout le temps est dans ce span : la trace montre où la requête attend. Nous avons mesuré que cette attente est la recherche DNS du nom \texttt{redis}, qui échoue au bout de 4\,s quand le conteneur est arrêté.}
+
+Après \texttt{docker compose start redis}, \texttt{/ready} a de nouveau répondu « ready » et les candidatures étaient toujours là, grâce au volume de Redis.
+
+% ------------------------------------------------------------------
+\subsection{Sécurité}
+\label{sec:security}
+
+\shot{11-bandit-report.png}{Rapport Bandit}{bandit}{%
+Bandit lit le code Python sans l'exécuter et cherche des risques connus, comme des mots de passe dans le code, \texttt{eval} ou des appels système dangereux. Il n'a trouvé aucun problème dans les 147 lignes de code de \texttt{app/}. La ligne « Total lines skipped (\#nosec): 0 » montre qu'aucun avertissement n'a été masqué avec un commentaire \texttt{\# nosec}.}
+
+\shot{11b-sast-log.png}{Log du job SAST}{sastlog}{%
+Dans le pipeline, le second passage de Bandit fait échouer le job au moindre problème, et il affiche ici « No issues identified ». Gitleaks lit tout l'historique Git, et pas seulement la dernière version des fichiers, car un secret supprimé du code reste visible dans les anciens commits. Il a analysé 19 commits et n'a trouvé aucune fuite.}
+
+\shot{12a-zap-before.png}{Rapport ZAP avant la correction}{zapbefore}{%
+ZAP attaque l'API déployée sur kind, sur les 22 points d'entrée du fichier OpenAPI. Il n'y a aucune alerte haute ni moyenne, et une alerte basse : l'en-tête \texttt{Cross-Origin-Resource-Policy} manquait sur 5 URL. Dans le pipeline, cela a donné 119 PASS, 1 WARN et 0 FAIL.}
+
+\shot{12b-zap-after.png}{Rapport ZAP après la correction}{zapafter}{%
+Après l'ajout de \texttt{Cross-Origin-Resource-Policy: same-origin} dans le middleware, l'alerte basse a disparu : 120 PASS, 0 WARN et 0 FAIL. L'en-tête est ajouté à chaque réponse, y compris les erreurs, et un test le vérifie sur quatre chemins.}
+
+% ------------------------------------------------------------------
+\subsection{Kubernetes}
+
+\shot{07-kubectl-get-all.png}{Ressources du namespace \texttt{job-tracker}}{kubectl}{%
+Deux pods API et un pod Redis sont \texttt{Running}. Le service \texttt{api} est un NodePort (port 30080, que kind relie au port 18080 du PC) : l'API est donc joignable depuis l'extérieur du cluster. Le service \texttt{redis} est un ClusterIP : Redis n'est joignable que depuis l'intérieur du cluster. Chaque déploiement a un ReplicaSet qui maintient le bon nombre de pods.}
+
+\shot{08-k8s-self-healing.png}{Auto-réparation après la suppression des pods API}{healing}{%
+Nous avons supprimé les deux pods API. Deux secondes plus tard, le ReplicaSet avait déjà créé deux nouveaux pods. Ils étaient \texttt{0/1} parce que la \emph{readiness probe} sur \texttt{/ready} ne passait pas encore : ils ne recevaient donc pas de trafic. Après 22 secondes, les deux étaient \texttt{1/1}. \texttt{/stats} montrait toujours la candidature créée avant, car les données sont dans Redis et non dans les pods de l'API.}
+
+\end{document}
